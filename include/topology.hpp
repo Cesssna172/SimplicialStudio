@@ -66,6 +66,9 @@ Complex connectedSum(const Complex &a, const Complex &b, Simplex facetA = {}, Si
 // Mapping cone of A -> K, homotopy equivalent to |K|/|A| for nonempty A.
 Complex quotientModel(const Complex &k, const Complex &a);
 Complex subdivision(const Complex &k);
+// Stellar subdivision of chosen triangles; an empty selection means all triangles.
+// A 2-simplex is replaced by three triangles through its barycenter.
+Complex splitTriangles(const Complex &k, const std::vector<Simplex> &chosen = {});
 Complex skeleton(const Complex &k, int dimension);
 Complex selectedSubcomplex(const Complex &k, const std::vector<Simplex> &selection);
 struct Collapse {
@@ -85,11 +88,30 @@ bool linkCondition(const Complex &k, int u, int v);
 Reduction reduce(Complex &k, const Complex *protect = nullptr, const std::atomic<bool> *cancel = nullptr);
 struct Gluing {
   Complex complex;
+  // Coordinates of one point in the refined source over each quotient vertex.
+  std::map<int, Vec3> sourcePositions;
   std::size_t subdivisions = 0;
+  std::size_t triangleSplits = 0;
+  bool refinedDomain = false;
 };
 // All chosen simplices have the same dimension. Correspondence is by sorted vertex
-// order (reversed for targets when reverse=true). Incompatible overlaps are rejected.
-// Automatically refines when direct identification would lose quotient cells.
+// order (reversed for targets when reverse=true). Overlaps and endpoint identifications
+// are supported using face correspondences on a refined gluing domain.
 Gluing glue(const Complex &k, const std::vector<Simplex> &chosen, bool reverse = false);
+struct FacePairing {
+  // ORDERED vertex lists: source[i] is identified with target[i].
+  Simplex source, target;
+};
+// Apply all independent pairings simultaneously, including their common subfaces.
+Gluing glueFaces(const Complex &k, const std::vector<FacePairing> &pairs);
+std::vector<FacePairing> parsePairings(const std::string &text);
+std::string serializePairings(const std::vector<FacePairing> &pairs);
+// Read the single boundary cycle of a triangulated disk and pair equal-length sides.
+// Each signed label occurs twice: "a b -a -b", "a a", "a b -a b", etc.
+std::vector<FacePairing> polygonPairings(const Complex &disk, const std::string &word);
+Gluing gluePolygon(const Complex &disk, const std::string &word);
+// Pair the triangulated faces of preset("cube"): torus3, rp3, solidtorus.
+std::vector<FacePairing> cubePairings(const Complex &cube, const std::string &kind);
+Gluing glueCube(const Complex &cube, const std::string &kind);
 bool closedPseudomanifold(const Complex &k);
 } // namespace topo

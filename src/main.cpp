@@ -230,6 +230,9 @@ enum Action {
   ACloneObject,
   ARemoveObject,
   AListDimension,
+  ASubdivisionMenu,
+  ATriangleSplit,
+  AGlueSelected,
   ASelect = 100,
   APreset = 1000,
   AObject = 2000
@@ -476,6 +479,13 @@ LRESULT CALLBACK editProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 std::optional<std::wstring> edit(const std::wstring &title, const std::wstring &hint,
                                  const std::wstring &initial, bool compact = false) {
   EditDialog state{title, hint, initial, {}, nullptr, false, compact};
+  // Native multiline EDIT expects CRLF; a bare LF is not drawn as a line break.
+  state.initial.clear();
+  for (std::size_t i = 0; i < initial.size(); ++i) {
+    if (initial[i] == L'\n' && (i == 0 || initial[i - 1] != L'\r'))
+      state.initial += L'\r';
+    state.initial += initial[i];
+  }
   RECT parent;
   GetWindowRect(window, &parent);
   HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME, L"SimplicialEdit", title.c_str(),
@@ -1124,7 +1134,7 @@ void drawInterface(Graphics &g) {
       {L"Связная сумма", ASum},
       {L"Объединение", AUnion},
       {L"Фактор K/A", AQuotient},
-      {L"Подразбить", ASubdivision},
+      {L"Подразбить…", ASubdivisionMenu},
       {L"Остов", ASkeleton},
       {L"1 коллапс", ACollapse},
       {app.reduction ? L"Отменить" : L"Упростить", app.reduction ? ACancel : ASimplify}};
@@ -1299,8 +1309,7 @@ void drawInterface(Graphics &g) {
   }
   if (cells.empty())
     text(g, L"∅ — добавьте симплекс через редактор", center + 18, bottom + 87, centerW - 40, 25, 13, muted);
-  button(g, {center + 17, bottom + 174, 112, 25}, L"Склеить (" + number(selectionCount()) + L")", AGlue, true,
-         selectionCount() > 1, 11);
+  button(g, {center + 17, bottom + 174, 112, 25}, L"Склеить…", AGlue, true, true, 11);
   button(g, {center + 136, bottom + 174, 125, 25},
          app.reverseGlue ? L"Порядок: обратный" : L"Порядок: прямой", AReverseGlue, app.reverseGlue, true,
          10);
@@ -1540,8 +1549,93 @@ void glueSelection() {
     app.spaces.erase(app.spaces.begin() + *it);
   addSpace(std::move(result.complex), L"Склейка " + number(chosen.size()) + L" симплексов", center, false);
   fitScene();
-  message(L"Симплексы склеены вершина к вершине. Автоматических подразделений: " +
-          number(result.subdivisions) + L". Исходные объекты объединены; Ctrl+Z отменяет склейку.");
+  message(L"Склейка выполнена. Треугольников разделено на 3: " + number(result.triangleSplits) +
+          L"; всего подразделений: " + number(result.subdivisions) +
+          (result.refinedDomain ? L". Пересекающиеся грани согласованы после подразделения." : L".") +
+          L" Ctrl+Z отменяет склейку.");
+}
+void gluingMenu() {
+  HMENU menu = CreatePopupMenu();
+  AppendMenuW(menu, MF_STRING | (selectionCount() < 2 ? MF_GRAYED : 0), 1,
+              L"Все выбранные симплексы — в один");
+  AppendMenuW(menu, MF_STRING, 2, L"Независимые пары граней: задать соответствия…");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, 3, L"Из активного диска → тор T²   (a b -a -b)");
+  AppendMenuW(menu, MF_STRING, 4, L"Из активного диска → RP²   (a a)");
+  AppendMenuW(menu, MF_STRING, 5, L"Из активного диска → бутылка Клейна   (a b -a b)");
+  AppendMenuW(menu, MF_STRING, 6, L"Из активного диска → сфера S²   (a -a)");
+  AppendMenuW(menu, MF_STRING, 7, L"Своё слово склейки сторон диска…");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, 8, L"Добавить куб: трёхмерная фундаментальная область");
+  AppendMenuW(menu, MF_STRING, 9, L"Из активного куба → трёхмерный тор T³");
+  AppendMenuW(menu, MF_STRING, 10, L"Из активного куба → RP³ (антиподальные грани)");
+  AppendMenuW(menu, MF_STRING, 11, L"Из активного куба → полноторий D² × S¹");
+  POINT p;
+  GetCursorPos(&p);
+  int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, window, nullptr);
+  DestroyMenu(menu);
+  if (!choice)
+    return;
+  if (choice == 1) {
+    glueSelection();
+    return;
+  }
+  if (choice == 8) {
+    addSpace(topo::preset("cube"), L"Куб D³ · фундаментальная область");
+    app.labels = true;
+    message(L"Куб добавлен. «Склеить…» → T³ / RP³ / полноторий; либо задайте свои пары треугольных граней.");
+    return;
+  }
+  std::string word, cubeKind;
+  std::wstring title = L"Склейка по схеме";
+  std::vector<topo::FacePairing> initial;
+  if (choice >= 3 && choice <= 7) {
+    word = choice == 3 ? "a b -a -b" : choice == 4 ? "a a" : choice == 5 ? "a b -a b" : "a -a";
+    if (choice == 7) {
+      auto input = edit(L"Слово склейки границы диска",
+                        L"Стороны идут по обходу границы. Одинаковые буквы склеиваются, минус меняет направление.\n"
+                        L"Каждая буква встречается дважды. Число рёбер границы кратно числу сторон слова.",
+                        L"a b -a -b", true);
+      if (!input)
+        return;
+      word = utf8(*input);
+    }
+    initial = topo::polygonPairings(space().k, word);
+    title = choice == 3 ? L"Тор T² из диска" : choice == 4 ? L"RP² из диска"
+            : choice == 5 ? L"Бутылка Клейна из диска" : choice == 6 ? L"Сфера S² из диска"
+                                                                  : L"Диск / " + wide(word);
+  } else if (choice >= 9) {
+    cubeKind = choice == 9 ? "torus3" : choice == 10 ? "rp3" : "solidtorus";
+    initial = topo::cubePairings(space().k, cubeKind);
+    title = choice == 9 ? L"Тор T³ из куба" : choice == 10 ? L"RP³ из куба" : L"Полноторий из куба";
+  } else {
+    if (space().selection.size() % 2)
+      throw std::runtime_error("Для заполнения схемы выберите чётное число граней активного комплекса или снимите выбор.");
+    for (std::size_t i = 0; i + 1 < space().selection.size(); i += 2) {
+      auto target = space().selection[i + 1];
+      if (app.reverseGlue)
+        std::reverse(target.begin(), target.end());
+      initial.push_back({space().selection[i], std::move(target)});
+    }
+  }
+  auto initialText = topo::serializePairings(initial);
+  auto value = edit(title + L" · соответствия вершин",
+                    L"Одна пара в строке: {0,1,2} -> {5,4,3}. Порядок задаёт соответствие вершин.\n"
+                    L"Пары применяются одновременно; метки относятся к активному комплексу.\n"
+                    L"Внутри пары размерности совпадают. Общие грани и любые перестановки допускаются.",
+                    wide(initialText));
+  if (!value)
+    return;
+  auto pairs = topo::parsePairings(utf8(*value));
+  bool unchanged = topo::serializePairings(pairs) == initialText;
+  auto result = unchanged && !word.empty() ? topo::gluePolygon(space().k, word)
+                : unchanged && !cubeKind.empty() ? topo::glueCube(space().k, cubeKind)
+                                                : topo::glueFaces(space().k, pairs);
+  replace(std::move(result.complex), title);
+  fitScene();
+  message(L"Применено независимых пар: " + number(pairs.size()) + L". Подразделений: " +
+          number(result.subdivisions) + L"; треугольников через центр: " + number(result.triangleSplits) +
+          L". Ctrl+Z возвращает исходную область.");
 }
 void startReduction() {
   if (app.reduction)
@@ -1677,10 +1771,16 @@ void perform(int action) {
           L"Ctrl. «dim: все» позволяет быстро выбрать размерность; доступны все непустые симплексы, включая "
           L"внутренние грани. «Снять» очищает выбор во всей сцене.\n\n"
           L"Для склейки выделите не менее двух симплексов одинаковой размерности в одном или нескольких "
-          L"пространствах. «Склеить» отождествляет их вершина к вершине по возрастающему порядку меток; "
-          L"«Порядок» разворачивает порядок в целевых симплексах. Несогласованные пересечения отклоняются. "
+          L"пространствах. «Склеить… → Все выбранные» отождествляет их вершина к вершине по возрастающему порядку меток; "
+          L"«Порядок» разворачивает порядок в целевых симплексах. Пересечения и отождествления концов "
+          L"поддерживаются: треугольники делятся на три через центр, грани и рёбра при необходимости "
+          L"дополнительно подразделяются с сохранением соответствий. "
           L"При необходимости комплекс автоматически подразделяется, чтобы сохранить петли. Склеиваемые "
           L"объекты заменяются результатом; Ctrl+Z возвращает исходную сцену.\n\n"
+          L"«Склеить…» также содержит независимые пары граней: {0,1,2} -> {5,4,3}; порядок вершин задаётся "
+          L"явно. Для диска есть схемы тора, RP², бутылки Клейна и своё слово сторон. Для трёхмерных склеек "
+          L"добавьте куб через то же меню и выберите T³, RP³ или полноторий. Перед применением схема "
+          L"показывается в редакторе и допускает изменение.\n\n"
           L"Произведение, джойн, букет, сумма и объединение открывают окно с двумя независимыми списками "
           L"операндов. Можно сохранить исходные объекты либо заменить их результатом. Выбранные вершины / "
           L"максимальные симплексы задают места букета / суммы.\n\n"
@@ -1813,6 +1913,36 @@ void perform(int action) {
       replace(topo::suspension(space().k), L"Надстройка ΣK");
       message(L"Построена обычная надстройка K * S⁰.");
       break;
+    case ASubdivisionMenu: {
+      HMENU menu = CreatePopupMenu();
+      AppendMenuW(menu, MF_STRING, 1, L"Через центр: треугольник → 3 треугольника");
+      AppendMenuW(menu, MF_STRING, 2, L"Барицентрически: треугольник → 6 треугольников");
+      POINT p;
+      GetCursorPos(&p);
+      int selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, window, nullptr);
+      DestroyMenu(menu);
+      if (selected)
+        perform(selected == 1 ? ATriangleSplit : ASubdivision);
+      break;
+    }
+    case ATriangleSplit: {
+      std::vector<Simplex> chosen;
+      for (const auto &s : space().selection)
+        if (s.size() == 3)
+          chosen.push_back(s);
+      if (!space().selection.empty() && chosen.empty())
+        throw std::runtime_error("Выберите треугольники или снимите выбор для разбиения всех треугольников.");
+      auto out = topo::splitTriangles(space().k, chosen);
+      auto selection = space().selection;
+      replace(std::move(out), space().title + L" · центр ×3");
+      // Vertices and boundary edges survive; retain any such selected simplices.
+      for (const auto &s : selection)
+        if (space().k.contains(s))
+          space().selection.push_back(s);
+      message(
+          L"Каждый выбранный треугольник разделён через центр на три. Исходные вершины и рёбра сохранены.");
+      break;
+    }
     case ASubdivision:
       replace(topo::subdivision(space().k), space().title + L" · sd");
       message(L"Барицентрическое подразделение сохраняет гомеоморфный тип.");
@@ -1877,6 +2007,9 @@ void perform(int action) {
       clearSelection();
       break;
     case AGlue:
+      gluingMenu();
+      break;
+    case AGlueSelected:
       glueSelection();
       break;
     case AReverseGlue:

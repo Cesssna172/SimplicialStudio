@@ -1,4 +1,5 @@
 #include "topology.hpp"
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -155,7 +156,7 @@ int main() {
         disjointUnion(disjointUnion(preset("interval"), preset("interval")), preset("interval"));
     groups(glue(threeEdges, {{0}, {2}, {4}}).complex, {"Z", "0"});
     rejects([&] { glue(twoTriangles, {{0}, {3, 4}}); });
-    rejects([] { glue(preset("simplex", 2), {{0, 1}, {1, 2}}); });
+    groups(glue(preset("simplex", 2), {{0, 1}, {1, 2}}).complex, {"Z", "Z", "0"});
     rejects([] { glue(preset("interval"), {{0}}); });
     groups(glue(preset("circle", 4), {{0, 1}, {2, 3}}).complex, {"Z", "Z^2"});
     groups(glue(preset("sphere", 2), {{0}, {1}}).complex, {"Z", "Z", "Z"});
@@ -215,6 +216,141 @@ int main() {
     auto torusSphere = product(preset("torus", 8), preset("sphere", 2));
     groups(torusSphere, {"Z", "Z^2", "Z^2", "Z^2", "Z"});
     groups(torusSphere, {"F_2", "F_2^2", "F_2^2", "F_2^2", "F_2"}, 2);
+    auto triangle = splitTriangles(preset("simplex", 2));
+    check(triangle.fVector() == std::vector<int>({4, 6, 3}),
+          "A triangle splits into exactly three via a new center");
+    for (auto edge : std::vector<Simplex>{{0, 1}, {0, 2}, {1, 2}})
+      check(triangle.contains(edge), "Central split preserves boundary edges");
+    groups(triangle, {"Z", "0", "0"});
+    auto fan = splitTriangles(preset("disk", 12));
+    check(fan.fVector() == std::vector<int>({25, 60, 36}), "Disk triangles split into triples");
+    groups(fan, {"Z", "0", "0"});
+    auto partial = splitTriangles(preset("disk", 12), {{0, 1, 12}});
+    check(partial.inDimension(2).size() == 14 && partial.contains({0, 1}), "Split a chosen triangle only");
+    for (bool reverse : {false, true}) {
+      auto result = glue(preset("disk", 12), {{0, 1}, {0, 11}, {2, 3}}, reverse);
+      groups(result.complex,
+             reverse ? std::vector<std::string>{"Z", "Z^2", "0"} : std::vector<std::string>{"Z", "Z", "0"});
+      check(result.triangleSplits >= 3, "User disk example uses central triangle splits");
+      if (reverse)
+        check(result.refinedDomain, "Endpoint identifications use face-wise refined gluing");
+    }
+    groups(glue(preset("simplex", 3), {{0, 1, 2}, {1, 2, 3}}).complex, {"Z", "Z", "0", "0"});
+    groups(glue(preset("circle", 3), {{0, 1}, {0, 2}, {1, 2}}).complex, {"Z", "Z"});
+    groups(glue(preset("simplex", 2), {{0, 1}, {0, 2}, {1, 2}}).complex, {"Z", "0", "0"});
+    rejects([] { splitTriangles(preset("simplex", 2), {{0, 1}}); });
+    // Independent pushout check for all triples of boundary edges containing 01.
+    // The chosen subgraph is a forest. Its image is an interval or a loop, so
+    // beta_1 = components(forest)-1 + beta_1(image); beta_2=0.
+    for (int i = 1; i < 11; ++i)
+      for (int j = i + 1; j < 12; ++j)
+        for (bool reverse : {false, true}) {
+          std::vector<Simplex> chosen = {{0, 1}, {i, (i + 1) % 12}, {j, (j + 1) % 12}};
+          for (auto &edge : chosen)
+            std::sort(edge.begin(), edge.end());
+          std::vector<int> parent(12);
+          for (int v = 0; v < 12; ++v)
+            parent[v] = v;
+          auto root = [&](int v) {
+            while (parent[v] != v)
+              v = parent[v];
+            return v;
+          };
+          std::set<int> touched;
+          for (const auto &edge : chosen)
+            for (int v : edge)
+              touched.insert(v);
+          for (std::size_t t = 1; t < chosen.size(); ++t)
+            for (int v = 0; v < 2; ++v)
+              parent[root(chosen[t][reverse ? 1 - v : v])] = root(chosen[0][v]);
+          int rank = static_cast<int>(touched.size()) - 4 + (root(0) == root(1) ? 1 : 0);
+          groups(glue(preset("disk", 12), chosen, reverse).complex,
+                 {"Z",
+                  rank == 0   ? "0"
+                  : rank == 1 ? "Z"
+                              : "Z^" + std::to_string(rank),
+                  "0"});
+        }
+    auto tetra = preset("simplex", 3);
+    auto faces = tetra.inDimension(2);
+    for (std::size_t i = 0; i < faces.size(); ++i)
+      for (std::size_t j = i + 1; j < faces.size(); ++j)
+        for (bool reverse : {false, true}) {
+          auto quotient = glue(tetra, {faces[i], faces[j]}, reverse).complex;
+          check(quotient.valid() && compute(quotient).homology[0].str() == "Z",
+                "Overlapping triangular faces glue in either orientation");
+        }
+    auto fromDisk = [&](const std::string &word, const std::vector<std::string> &expected) {
+      auto source = preset("disk", 12);
+      auto pairing = polygonPairings(source, word);
+      auto roundTrip = parsePairings(serializePairings(pairing));
+      check(serializePairings(roundTrip) == serializePairings(pairing), "Ordered face pairing round trip");
+      auto result = gluePolygon(source, word).complex;
+      groups(result, expected);
+      check(closedPseudomanifold(result), "Disk gluing produces a closed surface");
+      // Closed vertex links, independently of homology: no pinched surfaces.
+      for (int v : result.vertices()) {
+        Complex link;
+        for (auto s : result.cells) {
+          auto it = std::find(s.begin(), s.end(), v);
+          if (it != s.end() && s.size() > 1) {
+            s.erase(it);
+            link.add(s);
+          }
+        }
+        check(link.dimension() == 1 && closedPseudomanifold(link), "Surface vertex link is a circle");
+        check(compute(link).homology[0].str() == "Z", "Surface vertex link is connected");
+      }
+      return result;
+    };
+    fromDisk("a b -a -b", {"Z", "Z^2", "Z"});
+    auto polygonRP = fromDisk("a a", {"Z", "Z/2", "0"});
+    check(compute(polygonRP).cohomology[2].str() == "Z/2", "RP2 from disk integral cohomology torsion");
+    fromDisk("a b -a b", {"Z", "Z + Z/2", "0"});
+    fromDisk("a -a", {"Z", "0", "Z"});
+    groups(gluePolygon(preset("disk", 8), "a b -a -b c d -c -d").complex, {"Z", "Z^4", "Z"});
+    auto cube = preset("cube");
+    groups(cube, {"Z", "0", "0", "0"});
+    for (const auto &kind : {"torus3", "rp3", "solidtorus"}) {
+      auto result = glueCube(cube, kind).complex;
+      groups(result, std::string(kind) == "torus3" ? std::vector<std::string>{"Z", "Z^3", "Z^3", "Z"}
+                     : std::string(kind) == "rp3" ? std::vector<std::string>{"Z", "Z/2", "0", "Z"}
+                                                  : std::vector<std::string>{"Z", "Z", "0", "0"});
+      if (std::string(kind) != "solidtorus") {
+        check(closedPseudomanifold(result), "Cube gluing is a closed 3-pseudomanifold");
+        for (int v : result.vertices()) {
+          Complex link;
+          for (auto s : result.cells) {
+            auto it = std::find(s.begin(), s.end(), v);
+            if (it != s.end() && s.size() > 1) {
+              s.erase(it);
+              link.add(s);
+            }
+          }
+          check(closedPseudomanifold(link), "Three-manifold vertex link is a closed surface");
+          auto h = compute(link);
+          check(h.homology[0].str() == "Z" && h.homology[1].str() == "0" && h.homology[2].str() == "Z",
+                "Three-manifold vertex link is S2");
+        }
+      }
+    }
+    // Independent pairs are not a single class of all four faces.
+    groups(glueFaces(preset("disk", 4), {{{0, 1}, {3, 2}}, {{1, 2}, {0, 3}}}).complex,
+           {"Z", "Z^2", "Z"});
+    // All six bijections of triangular faces, including cyclic permutations.
+    Simplex permutation = {1, 2, 3};
+    do {
+      auto result = glueFaces(tetra, {{{0, 1, 2}, permutation}}).complex;
+      check(result.valid(), "Arbitrary triangular face permutation");
+    } while (std::next_permutation(permutation.begin(), permutation.end()));
+    rejects([] { parsePairings("{0,0} -> {1,2}"); });
+    rejects([] { parsePairings("{0,1} -> {2}"); });
+    rejects([] { parsePairings("{0,a} -> {1,2}"); });
+    rejects([] { parsePairings("{0} -> {1} -> {2}"); });
+    rejects([&] { glueFaces(cube, {{{0, 1}, {6, 8, 9}}}); });
+    rejects([&] { polygonPairings(s2, "a a"); });
+    rejects([&] { polygonPairings(preset("disk", 5), "a a"); });
+    rejects([&] { polygonPairings(preset("disk", 12), "a b"); });
     std::cout
         << "Passed " << checks
         << " checks (integer torsion, fields, pairs, products, sums, quotients, collapses and validation).\n";

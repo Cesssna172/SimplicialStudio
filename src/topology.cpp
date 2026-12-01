@@ -655,6 +655,18 @@ Complex preset(const std::string &kind, int parameter) {
     }
     if (kind == "disk")
       k.positions[parameter] = {0, 0, 0};
+  } else if (kind == "cube") {
+    // Cone a compatible triangulation of the six square boundary faces.
+    for (int v = 0; v < 8; ++v)
+      k.positions[v] = {(v & 1) ? 1.4 : -1.4, (v & 2) ? 1.4 : -1.4, (v & 4) ? 1.4 : -1.4};
+    k.positions[8] = {0, 0, 0};
+    for (int axis = 0; axis < 3; ++axis) {
+      int u = 1 << ((axis + 1) % 3), v = 1 << ((axis + 2) % 3);
+      for (int side : {0, 1 << axis}) {
+        k.add({side, side | u, side | u | v, 8});
+        k.add({side, side | v, side | u | v, 8});
+      }
+    }
   } else if (kind == "sphere") {
     require(parameter >= 0 && parameter < 500000000,
             "Sphere dimension exceeds the supported vertex label range");

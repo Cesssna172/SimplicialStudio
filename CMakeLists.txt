@@ -7,7 +7,7 @@ find_path(BOOST_HEADERS boost/multiprecision/cpp_int.hpp
 if(NOT BOOST_HEADERS)
   message(FATAL_ERROR "Boost headers are required (boost/multiprecision/cpp_int.hpp). Set BOOST_HEADERS.")
 endif()
-add_library(topology src/topology.cpp src/operations.cpp)
+add_library(topology src/topology.cpp src/operations.cpp src/fundamental.cpp)
 target_include_directories(topology PUBLIC include)
 target_include_directories(topology SYSTEM PRIVATE ${BOOST_HEADERS})
 if(MSVC)

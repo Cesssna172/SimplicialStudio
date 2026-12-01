@@ -14,7 +14,8 @@ std::string read(const std::string &path) {
 }
 int main(int argc, char **argv) {
   try {
-    std::string space = "torus", input, relative, operation, other = "circle", selection, output, otherInput;
+    std::string space = "torus", input, relative, operation, other = "circle", selection, output, otherInput,
+                pairingFile, word, cubeScheme;
     int parameter = 6, otherParameter = 8, prime = 0;
     bool json = false, reverse = false;
     for (int i = 1; i < argc; ++i) {
@@ -32,6 +33,12 @@ int main(int argc, char **argv) {
         input = value();
       else if (arg == "--relative")
         relative = value();
+      else if (arg == "--pairings")
+        pairingFile = value();
+      else if (arg == "--word")
+        word = value();
+      else if (arg == "--cube-scheme")
+        cubeScheme = value();
       else if (arg == "--coeff") {
         auto v = value();
         prime = v == "Z" ? 0 : std::stoi(v);
@@ -53,11 +60,14 @@ int main(int argc, char **argv) {
         json = true;
       else if (arg == "--help") {
         std::cout << "SimplicialStudio CLI\n"
-                     "--space point|interval|circle|disk|simplex|boundary|sphere|torus|rp2|mobius|klein\n"
+                     "--space point|interval|circle|disk|cube|simplex|boundary|sphere|torus|rp2|mobius|klein\n"
                      "--parameter N --coeff Z|PRIME --input FILE --relative FILE --json\n"
                      "--op "
-                     "cone|suspension|subdivision|simplify|collapse|skeleton|product|join|wedge|union|sum|"
-                     "quotient|glue\n"
+                     "cone|suspension|subdivision|triangles3|simplify|collapse|skeleton|product|join|wedge|"
+                     "union|sum|"
+                     "quotient|glue|polygon|cube-glue|pairings\n"
+                     "--pairings FILE (ordered source -> target faces, one pair per line)\n"
+                     "--word 'a b -a -b' --cube-scheme torus3|rp3|solidtorus\n"
                      "--with SPACE --with-input FILE --other-parameter N --select '{0,1},{1,2}' --reverse "
                      "--output FILE\n"
                      "For skeleton, --other-parameter is the skeleton dimension.\n"
@@ -79,12 +89,20 @@ int main(int argc, char **argv) {
       k = topo::suspension(k);
     else if (operation == "subdivision")
       k = topo::subdivision(k);
+    else if (operation == "triangles3")
+      k = topo::splitTriangles(k, a.facets());
     else if (operation == "simplify")
       topo::reduce(k);
     else if (operation == "collapse")
       topo::simplify(k);
     else if (operation == "glue")
       k = topo::glue(k, a.facets(), reverse).complex;
+    else if (operation == "pairings")
+      k = topo::glueFaces(k, topo::parsePairings(read(pairingFile))).complex;
+    else if (operation == "polygon")
+      k = topo::gluePolygon(k, word).complex;
+    else if (operation == "cube-glue")
+      k = topo::glueCube(k, cubeScheme).complex;
     else if (operation == "skeleton")
       k = topo::skeleton(k, otherParameter);
     else if (operation == "quotient")
