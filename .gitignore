@@ -1,0 +1,11 @@
+/build*/
+/tmp/
+/output/
+/dist/
+/.vs/
+/.vscode/
+CMakeUserPresets.json
+*.user
+*.suo
+.DS_Store
+Thumbs.db

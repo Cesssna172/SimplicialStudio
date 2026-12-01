@@ -1,0 +1,9 @@
+# Polygonal circle; all nonempty faces are automatic.
+# position 0 1 0 0
+# position 1 0 1 0
+# position 2 -1 0 0
+# position 3 0 -1 0
+{0,1}
+{1,2}
+{2,3}
+{0,3}
